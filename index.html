@@ -136,7 +136,7 @@ function fbClean(obj){
 //  et envoie automatiquement ajouts, modifications et suppressions.
 // ═══════════════════════════════════════════════════════════════════
 const SYNC_COLS = ['produits','ventes','clients','fournisseurs','depenses','revenus','cmv','retraits','transferts','vendeurs','cats'];
-const SETTINGS_KEYS = ['shop','owner','phone','email','devise','langue','tax','objectifCA','seuilRent','margeTarget','stockSeuil','theme','adminPw','adminPwEnabled','userPin','rapportAuto','rapportHeure','rapportJour','logo','importCalc','waAuto','waIndicatif'];
+const SETTINGS_KEYS = ['shop','owner','phone','email','devise','langue','tax','objectifCA','seuilRent','margeTarget','stockSeuil','theme','adminPw','adminPwEnabled','userPin','rapportAuto','rapportHeure','rapportJour','logo','importCalc','waAuto','waIndicatif','waMode'];
 const DEFAULT_CAT_IDS = (typeof DATA!=='undefined' && Array.isArray(DATA.cats)) ? DATA.cats.map(c=>c.id) : [];
 let synced = {}, colReady = {};
 SYNC_COLS.forEach(c=>{ synced[c] = new Map(); colReady[c] = false; });
@@ -358,6 +358,20 @@ function fbStartSync(){
     });
   }, syncErr));
 
+  // Commandes prises par le bot WhatsApp (shops/{id}/commandes_whatsapp)
+  let cwaFirst = true;
+  unsubscribers.push(onSnapshot(fbCol('commandes_whatsapp'), snap => {
+    const list = [];
+    snap.forEach(d => {
+      const x = d.data(); const c = x.createdAt;
+      list.push({ ...x, id: d.id, createdAt: c && c.toMillis ? c.toMillis() : (typeof c === 'number' ? c : Date.now()) });
+    });
+    const nouvelles = cwaFirst ? [] : snap.docChanges().filter(ch => ch.type === 'added').map(ch => ch.doc.data());
+    cwaFirst = false;
+    DATA.commandesWA = list;
+    try { window.onCommandesWA && window.onCommandesWA(nouvelles); } catch(e){ console.warn(e); }
+  }, e => console.warn('[Commandes WhatsApp]', e)));
+
   // Paramètres de la boutique
   unsubscribers.push(onSnapshot(fbDocRef('config','settings'), {includeMetadataChanges:true}, snap => {
     const fromCache = snap.metadata.fromCache;
@@ -409,6 +423,7 @@ function refreshCurrentPage(){
       case 'rapports':    renderRapports(); break;
       case 'calcul':      renderCalcPage(); break;
       case 'importcalc':  renderIcResults(); break;
+      case 'commandeswa': renderCommandesWA(); break;
     }
   } catch(e){}
 }
@@ -764,6 +779,7 @@ window.addEventListener('load', ()=>{
     addTransfert:  (t)=>fbUpsert('transferts',t),
     deleteTransfert:(t)=>fbDelete('transferts',t.id),
     saveSettings:  fbSaveSettings,
+    updateCommande: (id, fields) => setDoc(fbDocRef('commandes_whatsapp', id), fields, { merge: true }),
     checkStock:    fbCheckStockAlerts,
     fullSync:      fbForceUpload,
     forceUpload:   fbForceUpload,
@@ -967,6 +983,29 @@ details[open]>.ic-sum>span:first-child::before{content:'▾ '}
 .wa-in>i{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#25d366;font-size:16px;pointer-events:none;z-index:1}
 .wa-in .fi{padding-left:32px}
 .wa-prev{white-space:pre-wrap;font-size:12.5px;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.25);border-radius:10px;padding:10px 12px;margin-top:4px;line-height:1.45;color:var(--tp);max-height:180px;overflow:auto}
+
+/* ─── COMMANDES WHATSAPP ─── */
+.cwa-tabs{display:flex;gap:3px;background:var(--bg2);border:1px solid var(--border);border-radius:9px;padding:3px}
+.cwa-tabs button{border:none;background:none;color:var(--ts);font-size:12px;padding:6px 10px;border-radius:7px;cursor:pointer;font-family:var(--font)}
+.cwa-tabs button.ac{background:#25d366;color:#fff;font-weight:600}
+.cwa-card{margin-bottom:10px;padding:14px}
+.cwa-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+.cwa-meta{font-size:12px;color:var(--ts);margin-top:4px}
+.cwa-items{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px;font-size:12.5px}
+.cwa-items div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.cwa-tot{display:flex;justify-content:space-between;font-weight:700;margin-top:6px;font-size:13.5px;border-top:1px dashed var(--border);padding-top:6px}
+.cwa-note{font-size:12px;color:var(--ts);background:var(--bg2);border-radius:8px;padding:7px 10px;margin-top:8px}
+.cwa-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.cwa-acts .btn{font-size:12px;padding:7px 10px}
+
+/* ─── LIENS DU TABLEAU DE BORD ─── */
+.kpi-link{cursor:pointer;transition:transform .12s ease,border-color .15s ease}
+.kpi.kpi-link{position:relative}
+.kpi.kpi-link::after{content:'›';position:absolute;top:8px;right:11px;font-size:17px;line-height:1;color:var(--tm);opacity:.7}
+.kpi-link:hover{border-color:var(--border2)}
+.kpi-link:active{transform:scale(.97)}
+@keyframes goFlash{0%,100%{box-shadow:0 0 0 0 transparent}30%{box-shadow:0 0 0 3px rgba(var(--pri-rgb),.55)}}
+.go-flash{animation:goFlash 1.4s ease}
 
 /* ─── BANDE OBJECTIF MENSUEL ─── */
 .goal-band{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:12px;backdrop-filter:var(--card-blur);-webkit-backdrop-filter:var(--card-blur)}
@@ -1373,10 +1412,10 @@ html,body{overflow-x:hidden;max-width:100vw}
       <div class="ni" data-page="fournisseurs"><i class="ti ti-truck"></i>Fournisseurs</div>
       <div class="ns">Finance</div>
       <div class="ni" data-page="finances"><i class="ti ti-calculator"></i>Finances</div>
-      <div class="ni" data-page="calcul"><i class="ti ti-math-function"></i>Calcul commercial</div>
       <div class="ni" data-page="importcalc"><i class="ti ti-calculator"></i>Calcul de prix de vente</div>
       <div class="ni" data-page="rapports"><i class="ti ti-chart-bar"></i>Rapports</div>
       <div class="ni" data-page="historique"><i class="ti ti-calendar-stats"></i>Historique</div>
+      <div class="ni" data-page="commandeswa"><i class="ti ti-brand-whatsapp"></i>Commandes WhatsApp <span id="cwa-badge" style="display:none;background:#25d366;color:#fff;border-radius:10px;font-size:10px;padding:1px 6px;margin-left:4px">0</span></div>
       <div class="ni" data-page="messages" id="ni-messages"><i class="ti ti-message-circle"></i>Messages <span id="msg-badge-sb" style="display:none;background:var(--red);color:#fff;border-radius:10px;font-size:10px;padding:1px 6px;margin-left:4px">0</span></div>
       <div class="ns">Administration</div>
       <div class="ni" data-page="settings"><i class="ti ti-settings"></i>Paramètres</div>
@@ -1868,6 +1907,13 @@ html,body{overflow-x:hidden;max-width:100vw}
         </div>
       </div>
 
+      <!-- ── COMMANDES WHATSAPP ── -->
+      <div class="page" id="page-commandeswa">
+        <div class="sh" style="flex-wrap:wrap;gap:8px"><h2><i class="ti ti-brand-whatsapp" style="color:#25d366"></i> Commandes WhatsApp</h2>
+          <div class="cwa-tabs"><button data-cwa-f="ouvertes" class="ac">À traiter</button><button data-cwa-f="terminees">Terminées</button><button data-cwa-f="toutes">Toutes</button></div></div>
+        <div id="cwa-list"></div>
+      </div>
+
       <!-- ── MESSAGES ── -->
       <div class="page" id="page-messages">
         <div class="sh">
@@ -2065,6 +2111,8 @@ html,body{overflow-x:hidden;max-width:100vw}
           <h3><i class="ti ti-brand-whatsapp"></i> WhatsApp</h3>
           <div class="st-row"><div><div class="st-l">Envoyer le reçu après chaque vente</div><div class="st-s">Si un numéro est saisi, WhatsApp s'ouvre avec le reçu prêt à envoyer</div></div>
             <label class="wa-sw"><input type="checkbox" id="s-wa-auto" checked/><span></span></label></div>
+          <div class="st-row" style="flex-wrap:wrap;gap:8px"><div><div class="st-l">Mode d'envoi des reçus</div><div class="st-s">Avec le bot, la facture PDF part toute seule au client dès que la vente est enregistrée (le bot doit être installé)</div></div>
+            <select class="fi" id="s-wa-mode" style="width:auto;margin:0;font-size:12.5px"><option value="phone">Ouvrir WhatsApp sur ce téléphone</option><option value="bot">Envoi automatique par le bot</option></select></div>
           <div class="st-row"><div><div class="st-l">Indicatif du pays</div><div class="st-s">Ajouté aux numéros à 8 chiffres (Togo : 228)</div></div>
             <input class="fi" id="s-wa-ind" inputmode="numeric" value="228" style="width:80px;margin:0;text-align:center"/></div>
         </div>
@@ -2707,7 +2755,7 @@ html,body{overflow-x:hidden;max-width:100vw}
 const SHOP_NAME = 'MY STORE MANAGER';
 let DATA = {
   shop: SHOP_NAME, owner:'', phone:'', email:'', logo:null,
-  devise:'FCFA', langue:'fr', tax:0, waAuto:true, waIndicatif:'228', objectifCA:0, seuilRent:0, margeTarget:30, stockSeuil:5, theme:'dark',
+  devise:'FCFA', langue:'fr', tax:0, waAuto:true, waIndicatif:'228', waMode:'phone', objectifCA:0, seuilRent:0, margeTarget:30, stockSeuil:5, theme:'dark',
   adminPw:'1234', userPin:'0000', adminPwEnabled:false, vendeurs:[], rapportAuto:false, rapportHeure:20, rapportJour:'tous',
   produits:[], fournisseurs:[], clients:[], ventes:[], cmv:[], depenses:[], revenus:[], messages:[],
   cats:[
@@ -3147,7 +3195,7 @@ function save(){
   if(window.FB && window.FB.scheduleFlush) window.FB.scheduleFlush();
 }
 function saveSync(msg){save();if(msg)toast('✓ '+msg);}
-const SETTINGS_SYNC_KEYS=['shop','owner','phone','email','devise','langue','tax','objectifCA','seuilRent','margeTarget','stockSeuil','theme','adminPw','adminPwEnabled','userPin','rapportAuto','rapportHeure','rapportJour','logo','importCalc','waAuto','waIndicatif'];
+const SETTINGS_SYNC_KEYS=['shop','owner','phone','email','devise','langue','tax','objectifCA','seuilRent','margeTarget','stockSeuil','theme','adminPw','adminPwEnabled','userPin','rapportAuto','rapportHeure','rapportJour','logo','importCalc','waAuto','waIndicatif','waMode'];
 
 /* Statut de synchronisation (point dans la barre + bandeau hors ligne) */
 window.setSyncStatus=function(s){
@@ -3962,7 +4010,7 @@ function renderVentes(){
       const hl=(s)=>q&&s.toLowerCase().includes(q)?'<mark style="background:rgba(255,200,0,.3);border-radius:2px">'+s+'</mark>':s;
       return `<tr class="vente-row" data-idx="${idx}">
         <td style="font-size:11px;font-weight:600;color:var(--blue);white-space:nowrap">${hl(v.num||'—')}</td>
-        <td style="font-size:12px;font-weight:500">${hl(v.client||'Passage')}</td>
+        <td style="font-size:12px;font-weight:500;white-space:nowrap">${hl(v.client||'Passage')}${waRecuBadge(v,idx)}</td>
         <td style="font-size:11px;color:var(--ts);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${hl(artLabel)}</td>
         <td style="font-size:11px;color:var(--tm);white-space:nowrap">${pmk?pmIcon[pmk]||'':''} ${pmLabel[pmk]||pm||'—'}</td>
         <td style="font-weight:600;color:var(--green);white-space:nowrap">${fcfa(v.montant||0)}</td>
@@ -3989,7 +4037,7 @@ function renderVentes(){
 }
 
 function openVenteModal(idx=null){
-  editVenteIdx=idx; venteItems=[];
+  editVenteIdx=idx; venteItems=[]; window._cwaPending=null;
   $('m-vente-title').innerHTML=`<i class="ti ti-receipt" style="color:var(--blue)"></i>${idx===null?'Nouvelle vente':'Modifier vente'}`;
   const today2=new Date().toISOString().split('T')[0];
   if(idx!==null){
@@ -4125,6 +4173,7 @@ function saveVente(){
     if(cl&&(statutFinal==='payee'||statutFinal==='partiel')){cl.achats=(cl.achats||0)+1;cl.total=(cl.total||0)+montant;}
   } else {
     const old=DATA.ventes[editVenteIdx]; v.num=old.num; if(old.id)v.id=old.id;
+    ['tel','waStatut','waErreur','waMsgId','waEnvoyeAt','waDemandeAt'].forEach(k=>{if(old[k]!==undefined)v[k]=old[k];});
     DATA.ventes[editVenteIdx]=v;
     save();
     if(window.FB?.enabled)window.FB.updateVente(v).then(()=>toast('✓ Vente modifiée — synchronisée')).catch(()=>toast('Vente modifiée ✓'));
@@ -4133,6 +4182,7 @@ function saveVente(){
   const wasNew=editVenteIdx===null;
   closeModal('m-vente');renderVentes();renderDash();renderProds();updateSalesChart();
   editVenteIdx=null;venteItems=[];saveSync('Vente enregistrée');
+  if(wasNew&&window._cwaPending){const cid=window._cwaPending;window._cwaPending=null;cwaSet(cid,{statut:'vendue',venteNum:v.num,venteAt:Date.now()});}
   if(wasNew)waAfterSale(v,waRaw);
   else if(waPhone(waRaw)){v.tel=waPhone(waRaw);save();}
 }
@@ -4589,6 +4639,23 @@ let chartPeriod='mois';
 
 let dashPeriod='mois'; // 'mois' | 'semaine' | 'tout'
 
+/* ── Tableau de bord : toucher une donnée ouvre la section concernée ── */
+let dashGoTouch=0;
+function dashGo(el){
+  const page=el.dataset.go,to=el.dataset.goTo;
+  if(currentRole!=='admin'&&!USER_PAGES.includes(page)){toast("Accès réservé à l'administrateur.",'warn');return;}
+  goTo(page);
+  if(to)setTimeout(()=>{const t=$(to);const box=t?.closest('.card')||t;if(!box)return;
+    box.scrollIntoView({behavior:'smooth',block:'start'});
+    box.classList.add('go-flash');setTimeout(()=>box.classList.remove('go-flash'),1400);},250);
+}
+['click','touchend'].forEach(ev=>document.addEventListener(ev,e=>{
+  const el=e.target.closest?.('[data-go]');if(!el||e.target.closest('button,a,input,select'))return;
+  if(ev==='touchend'){if(typeof _touchMoved!=='undefined'&&_touchMoved)return;dashGoTouch=Date.now();}
+  else if(Date.now()-dashGoTouch<500)return;
+  dashGo(el);
+}));
+
 /* ── Objectif de CA du mois en cours (bande du tableau de bord + rapports) ── */
 function renderGoal(){
   const now=new Date(), m=now.getMonth(), y=now.getFullYear();
@@ -4617,7 +4684,7 @@ function renderGoal(){
         : daysLeft>0
           ? `Il faut ${fcfa(needPerDay)} par jour pendant les ${daysLeft} jours restants · au rythme actuel : ${fcfa(projection)}`
           : 'Dernier jour du mois';
-      el.innerHTML=`<div class="goal-band">
+      el.innerHTML=`<div class="goal-band kpi-link" data-go="rapports" data-go-to="rpt-obj-kpis" title="Voir le détail dans Rapports">
         <div class="gb-top"><span class="gb-t"><i class="ti ti-target"></i> Objectif de ${moisNom}</span><span class="gb-pct" style="color:${color}">${pct.toFixed(0)} %</span></div>
         <div class="gb-bar"><div class="gb-fill" style="width:${Math.min(100,pct).toFixed(1)}%;background:${color}"></div></div>
         <div class="gb-row"><span><b>${fcfa(caMois)}</b> réalisés sur ${fcfa(goal)}</span><span>${pct>=100?'Atteint ✓':'Reste <b>'+fcfa(reste)+'</b>'}</span></div>
@@ -4697,19 +4764,19 @@ function renderDash(){
   const periodKpiLabel={jour:"aujourd'hui",semaine:'semaine',mois:'du mois',tout:'total'}[dashPeriod]||'';
   renderGoal();
   const el=$('dash-kpis');if(el)el.innerHTML=`
-    <div class="kpi"><div class="kpi-l">CA ${periodKpiLabel}</div><div class="kpi-v" style="color:var(--green)">${fcfa(CA)}</div><div class="kpi-s">${payees.length} facture(s)</div></div>
-    <div class="kpi"><div class="kpi-l">Dépenses</div><div class="kpi-v" style="color:var(--red)">${fcfa(dep)}</div><div class="kpi-s">${DATA.depenses.filter(filtrerDep).length} entrée(s)</div></div>
-    <div class="kpi"><div class="kpi-l">Bénéfice net</div><div class="kpi-v" style="color:${benef>=0?'var(--green)':'var(--red)'}">${fcfa(benef)}</div><div class="kpi-s">CA − CMV − Dép.</div></div>
-    <div class="kpi"><div class="kpi-l">Marge nette</div><div class="kpi-v" style="color:${marge>=DATA.margeTarget?'var(--green)':'var(--red)'}">${marge.toFixed(1)}%</div><div class="kpi-s">Bén. / CA</div></div>
-    <div class="kpi"><div class="kpi-l">Stock restant</div><div class="kpi-v">${restant}</div><div class="kpi-s">${DATA.produits.length} référence(s)</div></div>
-    <div class="kpi"><div class="kpi-l">💰 Montant en caisse</div><div class="kpi-v" style="color:${montantCaisse>=0?'var(--green)':'var(--red)'}">${fcfa(montantCaisse)}</div><div class="kpi-s">CA−Dép.−Retraits</div></div>`;
+    <div class="kpi kpi-link" data-go="ventes" title="Voir les factures"><div class="kpi-l">CA ${periodKpiLabel}</div><div class="kpi-v" style="color:var(--green)">${fcfa(CA)}</div><div class="kpi-s">${payees.length} facture(s)</div></div>
+    <div class="kpi kpi-link" data-go="finances" data-go-to="exp-tbody" title="Voir les dépenses"><div class="kpi-l">Dépenses</div><div class="kpi-v" style="color:var(--red)">${fcfa(dep)}</div><div class="kpi-s">${DATA.depenses.filter(filtrerDep).length} entrée(s)</div></div>
+    <div class="kpi kpi-link" data-go="finances" data-go-to="fin-kpis" title="Voir les finances"><div class="kpi-l">Bénéfice net</div><div class="kpi-v" style="color:${benef>=0?'var(--green)':'var(--red)'}">${fcfa(benef)}</div><div class="kpi-s">CA − CMV − Dép.</div></div>
+    <div class="kpi kpi-link" data-go="rapports" title="Voir les rapports"><div class="kpi-l">Marge nette</div><div class="kpi-v" style="color:${marge>=DATA.margeTarget?'var(--green)':'var(--red)'}">${marge.toFixed(1)}%</div><div class="kpi-s">Bén. / CA</div></div>
+    <div class="kpi kpi-link" data-go="produits" title="Voir le stock"><div class="kpi-l">Stock restant</div><div class="kpi-v">${restant}</div><div class="kpi-s">${DATA.produits.length} référence(s)</div></div>
+    <div class="kpi kpi-link" data-go="caisse-etat" title="Voir l'état de la caisse"><div class="kpi-l">💰 Montant en caisse</div><div class="kpi-v" style="color:${montantCaisse>=0?'var(--green)':'var(--red)'}">${fcfa(montantCaisse)}</div><div class="kpi-s">CA−Dép.−Retraits</div></div>`;
 
   // Alertes stock
   const critiques=DATA.produits.filter(p=>getRest(p)<=p.seuil&&p.seuil>0);
   const stockEl=$('dash-stock-alert');
   if(stockEl)stockEl.innerHTML=critiques.length===0
     ?'<div style="color:var(--green);font-size:13px;padding:8px"><i class="ti ti-circle-check"></i> Stocks suffisants.</div>'
-    :critiques.map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(var(--acc-rgb),.08);font-size:12px"><span>${p.name}</span><span class="bdg bdg-r">${getRest(p)} u.</span></div>`).join('');
+    :critiques.map(p=>`<div class="kpi-link" data-go="produits" title="Voir le stock" style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(var(--acc-rgb),.08);font-size:12px"><span>${p.name}</span><span class="bdg bdg-r">${getRest(p)} u.</span></div>`).join('');
 
   // Notification stock critique (une fois par jour)
   if(critiques.length>0&&Notification.permission==='granted'){
@@ -5777,7 +5844,11 @@ function ouvrirDetailMois(mIdx, yr, ventes, moisNom){
                   <span style="color:var(--green);font-weight:600">${fcfa((it.prix||0)*(it.qte||1))}</span>
                 </div>
               </div>`).join('')}
-              ${v.remise>0?`<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;color:var(--yellow)"><span>Remise</span><span>- ${fcfa(v.remise)}</span></div>`:''}
+              ${v.remise>0?(()=>{const T=invTotals(v);return `<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;color:var(--ts)"><span>Total des articles</span><span>${fcfa(T.sub)}</span></div>
+              <div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;color:var(--yellow)"><span>Remise (${T.pct} %)</span><span>- ${fcfa(T.remise)}</span></div>
+              <div style="display:flex;justify-content:space-between;padding:5px 0 2px;font-size:13px;font-weight:700;border-top:1px dashed var(--border);margin-top:2px"><span>Montant à payer</span><span style="color:var(--green)">${fcfa(T.net)}</span></div>`;})():''}
+              ${(()=>{const T=invTotals(v);return T.reste>0?`<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:12px;color:var(--ts)"><span>Déjà payé</span><span>${fcfa(T.paye)}</span></div>
+              <div style="display:flex;justify-content:space-between;padding:3px 0;font-size:12.5px;font-weight:700;color:var(--red)"><span>Reste à payer</span><span>${fcfa(T.reste)}</span></div>`:'';})()}
             </div>`:''}
           </div>`;
         }).join('')}
@@ -5817,17 +5888,35 @@ function ouvrirDetailMois(mIdx, yr, ventes, moisNom){
 /* ════════════════════════════════════════
    PARTAGE FACTURES & RAPPORT
 ════════════════════════════════════════ */
+// Totaux d'une facture : total des articles → remise (et %) → montant à payer
+function invTotals(v){
+  const items=v.items||[];
+  let sub=items.reduce((s,it)=>s+(it.prix||0)*(it.qte||1),0);
+  const remise=Math.max(0,v.remise||0);
+  // montantTotal = montant après remise ; les anciennes ventes sans détail n'ont que « montant » (déjà remisé)
+  const net=v.montantTotal!=null?v.montantTotal:(sub>0?Math.max(0,sub-remise):(v.montant||0));
+  if(!sub)sub=net+remise;
+  const p=sub>0?remise/sub*100:0;
+  const pct=(Math.round(p*10)/10).toLocaleString('fr-FR',{maximumFractionDigits:1});
+  // En attente : rien n'est encaissé, tout le montant après remise reste dû
+  let paye=net,reste=0;
+  if(v.statut==='attente'){paye=0;reste=net;}
+  else if(v.resteAPayer>0){paye=v.montantRecu??v.montant??0;reste=v.resteAPayer;}
+  else if(v.statut==='annulee'){paye=0;}
+  return {sub,remise,pct,net,paye,reste};
+}
 function buildInvoiceText(v){
   const items=v.items||[{nom:v.desc||'Article',qte:v.qte||1,prix:(v.montant||0)/(v.qte||1)}];
   let txt=`🏪 *${DATA.shop}*\n`;if(DATA.phone)txt+=`📞 ${DATA.phone}\n`;
   txt+=`\n📄 *FACTURE ${v.num}*\n👤 Client : ${v.client}\n📅 Date : ${v.date}\n\n━━━━━━━━━━━━━━━━\n`;
   items.forEach(it=>{txt+=`▪ ${it.nom} × ${it.qte} = ${fcfa(it.prix*it.qte)}\n`;});
-  if(v.remise>0)txt+=`🎁 Remise : -${fcfa(v.remise)}\n`;
-  const tot=v.montantTotal||v.montant||0;
+  const T=invTotals(v),tot=T.net;
   const pm={especes:'Espèces',mobile:'Mobile Money'}[v.paiement]||v.paiement||'';
-  txt+=`━━━━━━━━━━━━━━━━\n💰 *TOTAL : ${fcfa(tot)}*\n`;
-  if(v.resteAPayer>0)txt+=`✅ Payé : ${fcfa(v.montantRecu||v.montant||0)}\n⏳ *Reste à payer : ${fcfa(v.resteAPayer)}*\n`;
-  else if(v.statut==='attente')txt+=`⏳ *À payer : ${fcfa(tot)}*\n`;
+  txt+=`━━━━━━━━━━━━━━━━\n`;
+  if(T.remise>0)txt+=`Total des articles : ${fcfa(T.sub)}\n🎁 Remise (${T.pct} %) : -${fcfa(T.remise)}\n━━━━━━━━━━━━━━━━\n`;
+  txt+=`💰 *MONTANT À PAYER : ${fcfa(tot)}*\n`;
+  if(v.statut==='attente')txt+=`⏳ En attente de paiement\n`;
+  if(T.reste>0)txt+=`✅ Déjà payé : ${fcfa(T.paye)}\n⏳ *Reste à payer : ${fcfa(T.reste)}*\n`;
   txt+=`💳 ${pm}\n\nMerci pour votre confiance ! 🙏`;
   return txt;
 }
@@ -5838,13 +5927,32 @@ function waEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;'
 function waPhone(raw){
   let d=String(raw||'').replace(/[^0-9+]/g,'');if(!d)return '';
   const plus=d.startsWith('+');d=d.replace(/\+/g,'');
-  if(d.startsWith('00'))d=d.slice(2);
-  else if(!plus){
-    const ind=String(DATA.waIndicatif||'228').replace(/\D/g,'');
-    if(d.length===9&&d.startsWith('0'))d=ind+d.slice(1);
-    else if(d.length<=8)d=ind+d;
-  }
+  const ind=String(DATA.waIndicatif||'228').replace(/\D/g,'');
+  if(plus){}                                             // +1 425…, +228 90… : déjà complet
+  else if(d.startsWith('00'))d=d.slice(2);               // 00228…
+  else if(d.length<=8)d=ind+d;                           // numéro local (Togo : 8 chiffres)
+  else if(d.length===9&&d.startsWith('0'))d=ind+d.slice(1);
+  else if(!d.startsWith(ind))return '';                  // numéro étranger sans indicatif : pays inconnu
   return d.length>=10&&d.length<=15?d:'';
+}
+// Mode bot : la vente est marquée « à envoyer », le bot WhatsApp l'envoie et met à jour waStatut
+function waQueueRecu(v){
+  v.waStatut='a_envoyer';v.waDemandeAt=Date.now();delete v.waErreur;delete v.waMsgId;
+  save();if(window.FB?.enabled)window.FB.updateVente(v).catch(()=>{});
+  if(typeof curPage!=='undefined'&&curPage==='ventes')renderVentes();
+}
+function waRecuBadge(v,idx){
+  const s=v.waStatut;if(!s)return '';
+  if(s==='envoye')return `<span title="${v.waPdf?'Facture PDF envoyée sur WhatsApp':'Reçu WhatsApp envoyé (texte)'+(v.waNote?' — '+waEsc(v.waNote):'')}" style="color:#25d366;font-size:11px;margin-left:3px"><i class="ti ti-${v.waPdf?'file-check':'checks'}"></i></span>`;
+  if(s==='a_envoyer'||s==='envoi_en_cours')return '<span title="Reçu en attente d\'envoi par le bot" style="color:var(--yellow);font-size:11px;margin-left:3px"><i class="ti ti-clock"></i></span>';
+  if(s==='echec')return `<button class="ib" data-action="wa-resend" data-idx="${idx}" title="Reçu non envoyé : ${waEsc(v.waErreur||'')}" style="color:var(--red);width:22px;height:22px;margin-left:3px;vertical-align:middle"><i class="ti ti-alert-triangle"></i></button>`;
+  return '';
+}
+function waResend(idx){
+  const v=DATA.ventes[idx];if(!v)return;
+  if(!waPhone(v.tel)){toast('Pas de numéro WhatsApp valide pour cette vente.','warn');return;}
+  toast('Reçu non envoyé'+(v.waErreur?' : '+v.waErreur:'')+' — nouvel essai…','warn');
+  waQueueRecu(v);
 }
 function waOpen(ph,text){
   const url=`https://wa.me/${ph||''}?text=${encodeURIComponent(text)}`;
@@ -5857,9 +5965,15 @@ function shareWhatsApp(idx){
 }
 // Après une nouvelle vente : garde le numéro (vente + fiche client) et ouvre WhatsApp avec le reçu
 function waAfterSale(v,raw){
-  raw=String(raw||'').trim();if(!raw)return;
+  raw=String(raw||'').trim();
+  // Champ vide : on prend le numéro enregistré sur la fiche du client
+  if(!raw&&v.client&&v.client!=='Passage'){
+    const key=v.client.trim().toLowerCase();
+    raw=String(DATA.clients.find(x=>String(x.nom||'').trim().toLowerCase()===key)?.tel||'').trim();
+  }
+  if(!raw)return;
   const ph=waPhone(raw);
-  if(!ph){toast('Numéro WhatsApp invalide — reçu non envoyé','warn');return;}
+  if(!ph){toast(WA_BAD_MSG+' Reçu non envoyé.','warn');return;}
   v.tel=ph;
   if(v.client&&v.client!=='Passage'){
     const key=v.client.trim().toLowerCase();
@@ -5870,8 +5984,99 @@ function waAfterSale(v,raw){
   }
   save();if(typeof renderClients==='function')renderClients();
   if(v.statut==='annulee'||DATA.waAuto===false)return;
+  if(DATA.waMode==='bot'){waQueueRecu(v);toast('Facture PDF confiée au bot WhatsApp ✓');return;}
   waOpen(ph,buildInvoiceText(v));
 }
+/* ── Commandes prises par le bot WhatsApp ── */
+let cwaFiltre='ouvertes';
+const CWA_ST={nouvelle:['Nouvelle','bdg-g'],confirmee:['Confirmée','bdg-y'],contact:['Veut vous parler','bdg-y'],vendue:['Vendue','bdg-g'],annulee:['Annulée','bdg-r'],traitee:['Traitée','']};
+const cwaCode=c=>c.code||String(c.id||'').slice(0,6).toUpperCase();
+function cwaSet(id,fields){
+  const c=(DATA.commandesWA||[]).find(x=>x.id===id);if(c)Object.assign(c,fields);
+  if(window.FB?.updateCommande)window.FB.updateCommande(id,fields).catch(e=>toast('Commande non mise à jour : '+e.message,'err'));
+  cwaBadge();if(curPage==='commandeswa')renderCommandesWA();
+}
+function cwaBadge(){
+  const n=(DATA.commandesWA||[]).filter(c=>c.statut==='nouvelle'||c.statut==='contact').length;
+  const b=$('cwa-badge');if(b){b.textContent=n;b.style.display=n?'':'none';}
+}
+window.onCommandesWA=nouvelles=>{
+  cwaBadge();
+  (nouvelles||[]).forEach(c=>toast(c.statut==='contact'?`🙋 Un client WhatsApp veut vous parler (+${c.telephone||''})`:`🛒 Nouvelle commande WhatsApp de ${c.client||'client'} — ${fcfa(c.total||0)}`,'ok'));
+  if(curPage==='commandeswa')renderCommandesWA();
+};
+function renderCommandesWA(){
+  const el=$('cwa-list');if(!el)return;
+  document.querySelectorAll('[data-cwa-f]').forEach(b=>b.classList.toggle('ac',b.dataset.cwaF===cwaFiltre));
+  const ouvertes=['nouvelle','confirmee','contact'];
+  let list=[...(DATA.commandesWA||[])].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  if(cwaFiltre==='ouvertes')list=list.filter(c=>ouvertes.includes(c.statut));
+  else if(cwaFiltre==='terminees')list=list.filter(c=>!ouvertes.includes(c.statut));
+  cwaBadge();
+  if(!list.length){
+    el.innerHTML=`<div class="card" style="text-align:center;color:var(--tm);padding:28px 16px;font-size:13px;line-height:1.5"><i class="ti ti-brand-whatsapp" style="font-size:30px;display:block;margin-bottom:8px;color:#25d366;opacity:.6"></i>${
+      !window.FB?.enabled?'Connectez-vous avec Google pour voir les commandes du bot.'
+      :cwaFiltre==='ouvertes'?'Aucune commande à traiter.<br>Quand un client commande auprès du bot WhatsApp, elle apparaît ici en direct.':'Aucune commande.'}</div>`;
+    return;
+  }
+  el.innerHTML=list.map(c=>{
+    const [lbl,cls]=CWA_ST[c.statut]||[c.statut||'—',''];
+    const d=c.createdAt?new Date(c.createdAt):null;
+    const quand=d?d.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})+' '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'';
+    const arts=(c.articles||[]).map(a=>`<div><span>${a.quantite} × ${waEsc(a.nom)}</span><b>${fcfa((a.prix||0)*(a.quantite||0))}</b></div>`).join('');
+    const act=(a,ic,t,st='')=>`<button class="btn" data-cwa="${a}" data-id="${c.id}" style="${st}"><i class="ti ti-${ic}"></i> ${t}</button>`;
+    let acts='';
+    if(c.statut==='nouvelle')acts+=act('confirm','check','Confirmer');
+    if(c.statut==='nouvelle'||c.statut==='confirmee')acts+=act('vente','receipt','Créer la vente','color:var(--green)');
+    acts+=act('wa','brand-whatsapp','Écrire','color:#25d366');
+    if(c.statut==='contact')acts+=act('traite','check','Traité');
+    if(c.statut==='nouvelle'||c.statut==='confirmee')acts+=act('annuler','x','Annuler','color:var(--red)');
+    return `<div class="card cwa-card">
+      <div class="cwa-top"><b>${c.statut==='contact'?'Demande de contact':'Commande '+waEsc(cwaCode(c))}</b><span class="bdg ${cls}">${lbl}</span></div>
+      <div class="cwa-meta">${c.statut==='contact'?'':waEsc(c.client||'')+' · '}+${waEsc(c.telephone||'')}${quand?' · '+quand:''}</div>
+      ${c.adresse?`<div class="cwa-meta"><i class="ti ti-map-pin"></i> ${waEsc(c.adresse)}</div>`:''}
+      ${arts?`<div class="cwa-items">${arts}</div><div class="cwa-tot"><span>Total</span><span>${fcfa(c.total||0)}</span></div>`:''}
+      ${c.note?`<div class="cwa-note">${waEsc(c.note)}</div>`:''}
+      ${c.venteNum?`<div class="cwa-meta" style="color:var(--green)"><i class="ti ti-receipt"></i> Vente ${waEsc(c.venteNum)}</div>`:''}
+      <div class="cwa-acts">${acts}</div></div>`;
+  }).join('');
+}
+function cwaVente(c){
+  openVenteModal();
+  window._cwaPending=c.id;
+  $('v-client').value=c.client||'';
+  if($('v-wa'))$('v-wa').value=c.telephone?'+'+String(c.telephone).replace(/\D/g,''):'';
+  venteItems=(c.articles||[]).map(a=>{
+    const pi=DATA.produits.findIndex(p=>p.id===a.produitId);const p=DATA.produits[pi];
+    return {prodIdx:pi,nom:a.nom,qte:a.quantite||1,prix:a.prix||p?.prix||0,cout:p?.prixAchat||0};
+  });
+  renderVenteItems();
+  if(c.adresse&&c.adresse!=='retrait en boutique')toast('Livraison : '+c.adresse);
+}
+function cwaAction(a,id){
+  const c=(DATA.commandesWA||[]).find(x=>x.id===id);if(!c)return;
+  if(a==='confirm'){cwaSet(id,{statut:'confirmee',confirmeeAt:Date.now()});toast('Commande confirmée ✓ — prévenez le client avec « Écrire »');}
+  else if(a==='vente')cwaVente(c);
+  else if(a==='wa'){
+    const msg=c.statut==='contact'?`Bonjour, c'est ${DATA.shop||'la boutique'}. Vous avez demandé à nous parler : comment pouvons-nous vous aider ?`
+      :`Bonjour ${c.client||''}, c'est ${DATA.shop||'la boutique'}. Votre commande ${cwaCode(c)} (${fcfa(c.total||0)}) est bien reçue. `;
+    waOpen(String(c.telephone||'').replace(/\D/g,''),msg);
+  }
+  else if(a==='traite')cwaSet(id,{statut:'traitee'});
+  else if(a==='annuler'){if(!confirm('Annuler la commande '+cwaCode(c)+' ?'))return;cwaSet(id,{statut:'annulee',annuleeAt:Date.now()});}
+}
+// Toucher (mobile) ou clic : l'app annule le clic qui suit un toucher, on gère donc les deux
+let cwaLastTouch=0;
+['click','touchend'].forEach(ev=>document.addEventListener(ev,e=>{
+  const f=e.target.closest?.('[data-cwa-f]'),b=e.target.closest?.('[data-cwa]');
+  if(!f&&!b)return;
+  if(ev==='touchend'){if(typeof _touchMoved!=='undefined'&&_touchMoved)return;cwaLastTouch=Date.now();}
+  else if(Date.now()-cwaLastTouch<500)return;
+  if(f){cwaFiltre=f.dataset.cwaF;renderCommandesWA();return;}
+  cwaAction(b.dataset.cwa,b.dataset.id);
+}));
+
+const WA_BAD_MSG='Numéro sans indicatif du pays. Pour un numéro étranger, écrivez-le avec + (ex. +1 425 518 1123).';
 const WA_TPL={
   merci:['Remerciement','Bonjour {nom}, merci pour votre achat chez {boutique} ! À très bientôt 🙏'],
   arrivage:['Nouvel arrivage','Bonjour {nom} 👋 De nouveaux produits viennent d\'arriver chez {boutique}. Passez nous voir !'],
@@ -5886,7 +6091,7 @@ function waFill(tpl,c){return String(tpl||'').replace(/\{nom\}/g,c.nom||'').repl
   .replace(/\{reste\}/g,fcfa(waReste(c))).replace(/\{tel\}/g,DATA.phone||'');}
 function openWaMsg(idxs){
   waQueue=idxs.filter(i=>waPhone(DATA.clients[i]?.tel));waPos=0;
-  if(!waQueue.length){toast('Aucun client avec un numéro WhatsApp valide.','warn');return;}
+  if(!waQueue.length){toast(idxs.length===1?WA_BAD_MSG+' Corrigez-le dans la fiche du client.':'Aucun client avec un numéro WhatsApp valide.','warn');return;}
   $('wa-tpl').value='merci';$('wa-text').value=WA_TPL.merci[1];
   renderWaMsg();openModal('m-wa-msg');
 }
@@ -5917,6 +6122,8 @@ function initWa(){
     if(c?.tel&&!w.value.trim())w.value=c.tel;
   });
   $('s-wa-auto')?.addEventListener('change',e=>{DATA.waAuto=e.target.checked;save();window.FB?.saveSettings?.().catch(()=>{});toast(DATA.waAuto?'Reçu WhatsApp activé ✓':'Reçu WhatsApp désactivé');});
+  $('s-wa-mode')?.addEventListener('change',e=>{DATA.waMode=e.target.value==='bot'?'bot':'phone';save();window.FB?.saveSettings?.().catch(()=>{});
+    toast(DATA.waMode==='bot'?'Les reçus seront envoyés par le bot ✓':'Les reçus ouvriront WhatsApp sur ce téléphone');});
   $('s-wa-ind')?.addEventListener('change',e=>{DATA.waIndicatif=String(e.target.value||'').replace(/\D/g,'')||'228';e.target.value=DATA.waIndicatif;save();window.FB?.saveSettings?.().catch(()=>{});toast('Indicatif enregistré ✓');});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initWa);else initWa();
@@ -5931,8 +6138,8 @@ function shareEmail(idx){
 function printInvoice(idx){
   const v=DATA.ventes[idx];if(!v)return;
   const items=v.items||[{nom:v.desc||'Article',qte:v.qte||1,prix:(v.montant||0)/(v.qte||1),cout:0}];
-  const stLabel={payee:'PAYÉE',attente:'EN ATTENTE',annulee:'ANNULÉE'}[v.statut]||v.statut;
-  const stBg={payee:'#dcfce7;color:#166534',attente:'#fef9c3;color:#854d0e',annulee:'#fee2e2;color:#991b1b'}[v.statut]||'#f3f4f6;color:#374151';
+  const stLabel={payee:'PAYÉE',attente:'EN ATTENTE DE PAIEMENT',partiel:'PAIEMENT PARTIEL',annulee:'ANNULÉE'}[v.statut]||v.statut;
+  const stBg={payee:'#dcfce7;color:#166534',attente:'#fef9c3;color:#854d0e',partiel:'#ffedd5;color:#9a3412',annulee:'#fee2e2;color:#991b1b'}[v.statut]||'#f3f4f6;color:#374151';
   const w=window.open('','_blank');
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>Facture ${v.num}</title><style>
     body{font-family:'Segoe UI',Arial,sans-serif;padding:40px;color:#1a1a2e;max-width:700px;margin:0 auto}
@@ -5960,8 +6167,11 @@ function printInvoice(idx){
   <table><thead><tr><th>Description</th><th>Qté</th><th>Prix unit.</th><th>Total</th></tr></thead><tbody>
     ${items.map(it=>`<tr><td>${it.nom}</td><td>${it.qte}</td><td>${fcfa(it.prix)}</td><td>${fcfa(it.prix*it.qte)}</td></tr>`).join('')}
   </tbody><tfoot>
-    ${v.remise>0?`<tr><td colspan="3" style="text-align:right">Remise</td><td>-${fcfa(v.remise)}</td></tr>`:''}
-    <tr class="total-row"><td colspan="3" style="text-align:right">TOTAL</td><td>${fcfa(v.montant)}</td></tr>
+    ${(()=>{const T=invTotals(v);return (T.remise>0?`<tr><td colspan="3" style="text-align:right">Total des articles</td><td>${fcfa(T.sub)}</td></tr>
+    <tr><td colspan="3" style="text-align:right;color:#c2410c">Remise (${T.pct} %)</td><td style="color:#c2410c">-${fcfa(T.remise)}</td></tr>`:'')+
+    `<tr class="total-row"><td colspan="3" style="text-align:right">MONTANT À PAYER</td><td>${fcfa(T.net)}</td></tr>`+
+    (T.reste>0?`<tr><td colspan="3" style="text-align:right">Déjà payé</td><td>${fcfa(T.paye)}</td></tr>
+    <tr><td colspan="3" style="text-align:right;font-weight:600;color:#b91c1c">Reste à payer</td><td style="font-weight:600;color:#b91c1c">${fcfa(T.reste)}</td></tr>`:'');})()}
   </tfoot></table>
   <div style="font-size:13px;color:#666">Mode de paiement : ${v.paiement||'—'}</div>
   <div class="footer">Merci pour votre confiance ! — ${DATA.shop} ${DATA.phone?'• Tél: '+DATA.phone:''}</div>
@@ -6290,6 +6500,7 @@ function genNumFacture(){
 function loadSettingsUI(){
   if($('s-wa-auto'))$('s-wa-auto').checked=DATA.waAuto!==false;
   if($('s-wa-ind'))$('s-wa-ind').value=DATA.waIndicatif||'228';
+  if($('s-wa-mode'))$('s-wa-mode').value=DATA.waMode==='bot'?'bot':'phone';
   if($('s-objectif'))$('s-objectif').textContent=DATA.objectifCA>0?fcfa(DATA.objectifCA)+' par mois':'Non défini';
   if($('s-shop-name'))$('s-shop-name').textContent=DATA.shop||'—';
   if($('s-owner'))$('s-owner').textContent=DATA.owner||'—';
@@ -6339,8 +6550,8 @@ function setDevise(code){DATA.devise=code;save();renderDash();renderFin();render
 ════════════════════════════════════════ */
 let curPage='dashboard';
 const PAGE_ACTIONS={dashboard:'Nouvelle vente',produits:'Ajouter produit',fournisseurs:'Ajouter fournisseur',clients:'Ajouter client'};
-const ADMIN_PAGES=['dashboard','caisse','ventes','caisse-etat','produits','fournisseurs','clients','finances','calcul','importcalc','rapports','historique','messages','settings'];
-const USER_PAGES=['caisse','ventes','caisse-etat','clients','messages'];
+const ADMIN_PAGES=['dashboard','caisse','ventes','caisse-etat','produits','fournisseurs','clients','finances','calcul','importcalc','rapports','historique','commandeswa','messages','settings'];
+const USER_PAGES=['caisse','ventes','caisse-etat','clients','commandeswa','messages'];
 const USER_FORBIDDEN_ACTIONS=['edit-vente','del-vente','edit-prod','del-prod','edit-fourn','del-fourn','del-client','del-cmv','del-exp','del-rev','del-cat','edit-cat'];
 
 function goTo(page){
@@ -6362,6 +6573,7 @@ function goTo(page){
   if(page==='importcalc'){initImportCalc();renderImportCalc();}
   if(page==='rapports'){renderRapports();renderGoal();}
   if(page==='historique')initHistorique();
+  if(page==='commandeswa')renderCommandesWA();
   if(page==='messages'){initMessages();if(window.FB?.enabled)window.FB.markAsRead('tous').catch(()=>{});}
   if(page==='settings'){
     const g=id=>document.getElementById(id);
@@ -6683,6 +6895,7 @@ function handleAction(e){
     case 'del-client':delClient(idx);break;
     case 'hist-client':openClientHist(idx);break;
     case 'wa-client':openWaMsg([idx]);break;
+    case 'wa-resend':waResend(idx);break;
     case 'hist-mois':{
       const yr=parseInt(btn.dataset.yr)||new Date().getFullYear();
       // Highlight
@@ -6766,7 +6979,7 @@ document.addEventListener('touchmove', function(e){
   // Service Worker — uniquement sur GitHub Pages
   if('serviceWorker' in navigator && location.hostname.includes('github.io')){
     // Version de l'app — changer ce numéro force le rechargement du cache
-    const APP_VERSION = '4.0';
+    const APP_VERSION = '4.1';
     const storedVersion = localStorage.getItem('app_version');
 
     if(storedVersion !== APP_VERSION){

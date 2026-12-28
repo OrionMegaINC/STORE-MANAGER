@@ -1,7 +1,7 @@
 // MY STORE MANAGER — Service Worker v5.0
 // Les données ne sont jamais mises en cache ici : elles vivent sur le compte Google (Firestore).
 // On garde seulement l'application et ses bibliothèques pour pouvoir l'ouvrir sans internet.
-const CACHE_NAME = 'mystore-v5';
+const CACHE_NAME = 'mystore-v6';
 const ASSETS = [
   '/STORE-MANAGER/',
   '/STORE-MANAGER/index.html',
